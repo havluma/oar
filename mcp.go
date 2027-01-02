@@ -80,7 +80,9 @@ func mcpTools(ctx context.Context, servers []MCPServer, env []string, taken []st
 				say(t.Err)
 				continue
 			}
-			mcpListings.put(key, found, time.Now())
+			if len(found) > 0 { // none: the server may still be starting, ask again next turn
+				mcpListings.put(key, found, time.Now())
+			}
 			gen = 1 // the listing opened the connection
 		}
 		link := newMCPLink(*c, gen)

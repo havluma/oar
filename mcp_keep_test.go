@@ -22,8 +22,9 @@ type countMCP struct {
 	got      map[string]int // method -> requests that were run
 	refused  int            // requests with an unknown session
 	sessions map[string]bool
-	listFail int // HTTP status of tools/list (0: it lists)
-	callFail int // HTTP status of tools/call (0: it runs)
+	listFail int  // HTTP status of tools/list (0: it lists)
+	empty    bool // tools/list gives no tools
+	callFail int  // HTTP status of tools/call (0: it runs)
 }
 
 func newCountMCP(t *testing.T) *countMCP {
@@ -68,6 +69,9 @@ func (c *countMCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		result = `{"tools":[{"name":"search","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]}`
+		if c.empty {
+			result = `{"tools":[]}`
+		}
 	case "tools/call":
 		if c.callFail != 0 {
 			http.Error(w, "no call", c.callFail)
@@ -181,6 +185,18 @@ func TestMCPListingFailureNotKept(t *testing.T) {
 	}
 	if got := c.counts(); got[2] != 2 {
 		t.Errorf("%d listings, want 2", got[2])
+	}
+}
+
+// A listing with no tool to offer is asked for again at the next turn.
+func TestMCPListingEmptyNotKept(t *testing.T) {
+	c := newCountMCP(t)
+	c.set(func() { c.empty = true })
+	keepTurn(t, c, "a", nil)
+	c.set(func() { c.empty = false })
+	m, _ := keepTurn(t, c, "a", nil)
+	if got := toolNames(m.reqs[0].Tools); !slices.Contains(got, "docs_search") {
+		t.Errorf("the turn after an empty listing offered %v", got)
 	}
 }
 
