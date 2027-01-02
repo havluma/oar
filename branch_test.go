@@ -84,16 +84,16 @@ func TestBranchesApartAndConcurrent(t *testing.T) {
 }
 
 func TestAlias(t *testing.T) {
-	for in, want := range map[string]string{"anthropic:haiku": "claude-haiku-5-5", "anthropic:opus:high": "claude-opus-5-5", "anthropic/sonnet": "claude-sonnet-5-5", "claude-x": "claude-x",
-		"sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5", "haiku:low": "claude-haiku-5-5", "claude-opus-5-5": "claude-opus-5-5", "": DefaultModel} {
+	for in, want := range map[string]string{"anthropic:haiku": "claude-haiku-5-5", "anthropic:opus:high": "claude-opus-5-6", "anthropic/sonnet": "claude-sonnet-5-6", "claude-x": "claude-x",
+		"sonnet": "claude-sonnet-5-6", "opus": "claude-opus-5-6", "haiku:low": "claude-haiku-5-5", "claude-opus-5-5": "claude-opus-5-5", "": DefaultModel} {
 		if got, _ := ModelID(in); got != want {
 			t.Errorf("ModelID(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if a := Alias("opus:high"); a != "claude-opus-5-5:high" {
+	if a := Alias("opus:high"); a != "claude-opus-5-6:high" {
 		t.Errorf("Alias(opus:high) = %q", a)
 	}
-	if _, _, m, err := Ref("sonnet", nil, nil); err != nil || mustID(m) != "claude-sonnet-5-5" {
+	if _, _, m, err := Ref("sonnet", nil, nil); err != nil || mustID(m) != "claude-sonnet-5-6" {
 		t.Errorf("Ref(sonnet) = %q, %v", m, err)
 	}
 	if b := thinkingOf(Config{Model: "anthropic:opus:high", Thinking: "model"}); b != 16384 {

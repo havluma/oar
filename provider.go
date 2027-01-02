@@ -45,7 +45,7 @@ var Providers = map[string]Provider{
 
 // Ref reads a model reference: an alias (aliases over ModelAliases), or
 // "provider/model" (providers over Providers), or a bare Anthropic model
-// ("claude-opus-5-5:high", "anthropic:opus:high"). model is as the
+// ("claude-opus-5-6:high", "anthropic:opus:high"). model is as the
 // built-in anthropic takes it (the reference as written, ModelID reads
 // it), else the part after the provider.
 func Ref(ref string, providers map[string]Provider, aliases map[string]string) (name string, p Provider, model string, err error) {

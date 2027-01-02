@@ -8,7 +8,7 @@
 //
 // # Use
 //
-//		s, err := oar.Open(ctx, oar.Config{Dir: "/work", Model: "claude-sonnet-5-5", File: "/work/.conv.oar.jsonl"})
+//		s, err := oar.Open(ctx, oar.Config{Dir: "/work", Model: "claude-sonnet-5-6", File: "/work/.conv.oar.jsonl"})
 //		if err != nil { ... }          // it could not start: no API key, no folder, a model of another provider
 //		answer, err := s.Turn(ctx, "Run the tests and fix what fails", add, func(e oar.Event) { ... })
 //
@@ -124,7 +124,7 @@ type Config struct {
 	// MCP header values come from (MCPServer.Headers): no command sees
 	// them; the Auth fallback reads ANTHROPIC_API_KEY from it.
 	Env []string
-	// Model is an Anthropic model id ("claude-sonnet-5-5"); "anthropic/"
+	// Model is an Anthropic model id ("claude-sonnet-5-6"); "anthropic/"
 	// before it and ":level" after it are taken off. Empty: DefaultModel.
 	Model string
 	// Thinking is how much the model thinks before it answers: off,
@@ -263,8 +263,8 @@ type Family struct {
 // line here. "anthropic:haiku" (or "anthropic/haiku") names its id.
 var Families = map[string]Family{
 	"haiku":  {ID: "claude-haiku-5-5", In: 1, Out: 5},
-	"sonnet": {ID: "claude-sonnet-5-5", In: 3, Out: 15},
-	"opus":   {ID: "claude-opus-5-5", In: 5, Out: 25},
+	"sonnet": {ID: "claude-sonnet-5-6", In: 2, Out: 10},
+	"opus":   {ID: "claude-opus-5-6", In: 4, Out: 20},
 }
 
 // DefaultFamily is the family of the model when Config names none.
@@ -288,7 +288,7 @@ var ModelAliases = func() map[string]string {
 }()
 
 // Alias is m with a model alias (ModelAliases) made its model id ("opus",
-// "anthropic:opus:high" → "claude-opus-5-5:high"); anything else is m as it is.
+// "anthropic:opus:high" → "claude-opus-5-6:high"); anything else is m as it is.
 func Alias(m string) string {
 	m = strings.TrimSpace(m)
 	name, level := m, ""
