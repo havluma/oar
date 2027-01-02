@@ -176,7 +176,8 @@ type Config struct {
 	// gets them.
 	ToolDirs []string
 	// MCP are MCP servers (Streamable HTTP) whose tools are listed at the
-	// start of every turn: only a tool the server's Allow names and the
+	// start of a turn; a listing is kept in this process for an hour, for
+	// every session with the same server and header values. Only a tool the server's Allow names and the
 	// server marks readOnlyHint is offered, as <server>_<tool>. A server
 	// that fails offers no tools and the turn goes on; a call that fails
 	// is a one-line result.

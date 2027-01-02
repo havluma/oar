@@ -21,8 +21,8 @@ type loop struct {
 	// live holds those of the turn that runs (offered after Tools).
 	Live *liveTools
 	live []Tool
-	// MCP are the servers whose tools are listed at the start of every
-	// turn (Config.MCP); mcp holds those of the turn that runs. MCPEnv
+	// MCP are the servers whose tools are offered, listed at the start of
+	// a turn or kept from an earlier one (Config.MCP); mcp holds those of the turn that runs. MCPEnv
 	// is the session's Config.Env, read first for their header values.
 	MCP      []MCPServer
 	MCPEnv   []string
@@ -176,7 +176,7 @@ func (l *loop) loadLive() {
 	}
 }
 
-// loadMCP lists the MCP tools for the turn that begins; a server that
+// loadMCP gets the MCP tools for the turn that begins; a server that
 // fails is one line in the conversation file, and never stops the turn.
 func (l *loop) loadMCP(ctx context.Context) {
 	if len(l.MCP) == 0 {
