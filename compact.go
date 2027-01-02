@@ -129,7 +129,13 @@ const checkpointFormat = `## Goal
 - [Any data, examples, or references needed to continue]
 - [Or "(none)" if not applicable]
 
-Keep each section concise. Preserve exact file paths, function names, and error messages.`
+Keep each section concise. Preserve exact file paths, function names, and error messages.
+Keep the whole summary under about 4,000 words: shorten or drop what is done first, never the next steps.`
+
+// checkpointMax is the most tokens a checkpoint may take (besides thinking). One cut
+// at the limit is thrown away whole, so it lies well over the length asked for: at 8000 a
+// long-lived conversation failed 59 times in a day.
+const checkpointMax = 16000
 
 const checkpointAsk = `Stop for a moment, call no tools: the messages above are a conversation to summarize. Create a structured context checkpoint summary that you will use to continue the work after the conversation is shortened. Answer only with the summary.
 
@@ -138,7 +144,7 @@ Use this EXACT format:
 ` + checkpointFormat
 
 const checkpointUpdate = `Stop for a moment, call no tools: the conversation above starts with your earlier checkpoint; the messages after it are NEW. Update the checkpoint with them and answer only with the updated summary. RULES:
-- PRESERVE all existing information from the previous summary
+- PRESERVE the information from the previous summary that still matters
 - ADD new progress, decisions, and context from the new messages
 - UPDATE the Progress section: move items from "In Progress" to "Done" when completed
 - UPDATE "Next Steps" based on what was accomplished
@@ -186,7 +192,7 @@ func (l *loop) checkpoint(ctx context.Context, pending []Block, keep int) error 
 	}
 	msgs := appendUser(old, append(append([]Block(nil), pending...), Block{Type: "text", Text: ask}))
 	defs := l.defs()
-	res, err := l.Model.Stream(ctx, Request{Model: l.ModelID, System: l.System, Messages: msgs, Tools: defs, MaxTokens: 8000 + l.Think, Thinking: l.Think}, nil)
+	res, err := l.Model.Stream(ctx, Request{Model: l.ModelID, System: l.System, Messages: msgs, Tools: defs, MaxTokens: checkpointMax + l.Think, Thinking: l.Think}, nil)
 	if err != nil {
 		return err
 	}

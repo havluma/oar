@@ -504,9 +504,9 @@ func (s *Session) Turn(ctx context.Context, prompt string, add <-chan Added, on 
 // decisions word for word, and the model's own summary of the work.
 func (s *Session) Compact(ctx context.Context) error {
 	if s.l.Checkpoint { // a rest: only the last exchange stays word for word
-		return s.l.checkpoint(ctx, nil, restKeepTokens)
+		return compacting(ctx, func() error { return s.l.checkpoint(ctx, nil, restKeepTokens) })
 	}
-	return s.l.compact(ctx, nil)
+	return compacting(ctx, func() error { return s.l.compact(ctx, nil) })
 }
 
 // Usage is what this session's model calls used so far, and Cost what
