@@ -253,18 +253,25 @@ var ErrLimit = errors.New("the turn reached its limit")
 
 // Family is a model family the oar knows: its newest Anthropic model id
 // and its list prices in dollars per million tokens, in and out (a cache
-// read is a tenth of the input price, a cache write a quarter more).
+// write is a quarter more than the input price).
 type Family struct {
 	ID      string
 	In, Out float64
+	// CacheRead is the price of a cache read as a part of the input price
+	// (0: a tenth).
+	CacheRead float64
+	// LongIn and LongOut are the prices of a call whose prompt (cache
+	// reads and writes counted) is over Long tokens (0: the same prices).
+	Long            int
+	LongIn, LongOut float64
 }
 
 // Families is the one table of the model families: a new model is one
 // line here. "anthropic:haiku" (or "anthropic/haiku") names its id.
 var Families = map[string]Family{
-	"haiku":  {ID: "claude-haiku-5-5", In: 1, Out: 5},
-	"sonnet": {ID: "claude-sonnet-5-6", In: 2, Out: 10},
-	"opus":   {ID: "claude-opus-5-6", In: 4, Out: 20},
+	"haiku":  {ID: "claude-haiku-5-5", In: 0.10, Out: 0.50, Long: 100_000, LongIn: 0.50, LongOut: 2.50},
+	"sonnet": {ID: "claude-sonnet-5-6", In: 2, Out: 10, CacheRead: 0.05},
+	"opus":   {ID: "claude-opus-5-6", In: 4, Out: 20, CacheRead: 0.05},
 }
 
 // DefaultFamily is the family of the model when Config names none.
@@ -505,7 +512,7 @@ func (s *Session) Compact(ctx context.Context) error {
 // Usage is what this session's model calls used so far, and Cost what
 // they cost (an estimate from list prices).
 func (s *Session) Usage() Usage  { return s.l.Usage }
-func (s *Session) Cost() float64 { return Cost(s.l.ModelID, s.l.Usage) }
+func (s *Session) Cost() float64 { return s.l.cost }
 
 // Ask gets one answer to prompt with its own system prompt: no tools, no
 // folder, no conversation (cfg's Model, Env, Client and MaxAnswer count).
