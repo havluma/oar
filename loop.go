@@ -62,9 +62,10 @@ type loop struct {
 	Brief     string
 	Decisions []string
 
-	Usage   Usage  // all calls of this loop
-	context int    // tokens sent with the latest call
-	prompt  string // the prompt of the turn that runs
+	Usage   Usage   // all calls of this loop
+	cost    float64 // what they cost, each call priced on its own (Cost)
+	context int     // tokens sent with the latest call
+	prompt  string  // the prompt of the turn that runs
 	now     func() time.Time
 	on      func(Event) // where the turn's events go (nil: nowhere)
 }
@@ -458,7 +459,9 @@ func (l *loop) logUsage(u Usage) {
 	l.Usage.CacheRead += u.CacheRead
 	l.Usage.CacheWrite += u.CacheWrite
 	l.context = u.In + u.CacheRead + u.CacheWrite + u.Out
-	l.log(Line{Ev: "usage", In: u.In, Out: u.Out, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Cost: Cost(l.ModelID, u)})
+	cost := Cost(l.ModelID, u)
+	l.cost += cost
+	l.log(Line{Ev: "usage", In: u.In, Out: u.Out, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Cost: cost})
 }
 
 // compacting runs fn, a compaction, traced: when it begins and how long it

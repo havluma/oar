@@ -107,7 +107,7 @@ and `go doc -all ./cli`. Then the command's flags and the environment variables 
 - `Provider.OpenAI` — `func (p Provider) OpenAI(name string, env func(string) string) (*OpenAI, error)` — the endpoint of an openai provider.
 - `Ref` — `func Ref(ref string, providers map[string]Provider, aliases map[string]string) (name string, p Provider, model string, err error)` — reads a model reference.
 - `Resolve` — `func Resolve(ref string, providers map[string]Provider, aliases map[string]string, env func(string) string) (Config, error)` — a reference as Config's Client, Provider, Model, Auth.
-- `Family` — `type Family struct{ ID string; In, Out float64 }` — a model family: newest id and list prices.
+- `Family` — `type Family struct{ ID string; In, Out, CacheRead float64; Long int; LongIn, LongOut float64 }` — a model family: newest id and list prices (cache reads as a part of the input price, and the prices of a prompt over `Long` tokens).
 - `Families` — `var Families map[string]Family` — haiku, sonnet, opus.
 - `DefaultFamily` — `const DefaultFamily = "sonnet"` — family when Config names none.
 - `DefaultModel` — `var DefaultModel string` — model when Config names none.
@@ -115,7 +115,7 @@ and `go doc -all ./cli`. Then the command's flags and the environment variables 
 - `Alias` — `func Alias(m string) string` — m with a model alias made its id.
 - `ModelID` — `func ModelID(m string) (string, error)` — the Anthropic model id of m.
 - `ThinkingBudget` — `func ThinkingBudget(level string) int` — thinking tokens of a level.
-- `Cost` — `func Cost(model string, u Usage) float64` — estimated cost from list prices.
+- `Cost` — `func Cost(model string, u Usage) float64` — estimated cost of one call from list prices.
 - `Tokens` — `func Tokens(n int) string` — a token count short (2M, 450k).
 
 ## MCP

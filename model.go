@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -62,8 +64,9 @@ type Request struct {
 	Messages  []Message
 	Tools     []ToolDef
 	MaxTokens int
-	// Thinking is the budget in tokens for the model's thinking (0: none;
-	// models that cannot think ignore it). MaxTokens counts it too.
+	// Thinking is the budget in tokens for the model's thinking (0: none
+	// is asked for; Claude 5 and later then think by their own default).
+	// Claude 4.6 and later get it as an effort. MaxTokens counts it too.
 	Thinking int
 }
 
@@ -127,6 +130,38 @@ var defaultClient = &http.Client{Transport: func() http.RoundTripper {
 	return t
 }()}
 
+// claudeVersion finds the version in a model id of today's shape
+// (claude-opus-5-6, claude-opus-5, claude-opus-4-5-20251101).
+var claudeVersion = regexp.MustCompile(`claude-[a-z]+-(\d+)(?:[-.](\d{1,2}))?(?:\D|$)`)
+
+// thinkingFields are the request fields that make model think with about
+// budget tokens. Claude 4.6 and later think adaptively, steered by an
+// effort (the level ThinkingBudget made the budget from; minimal is low),
+// and 4.7 and later refuse a budget; they also leave the thinking's text
+// out unless display asks for it. Older models, and ids of another shape,
+// get the budget.
+func thinkingFields(model string, budget int) map[string]any {
+	major, minor := 0, 0
+	if m := claudeVersion.FindStringSubmatch(model); m != nil {
+		major, _ = strconv.Atoi(m[1])
+		minor, _ = strconv.Atoi(m[2])
+	}
+	if major < 4 || major == 4 && minor < 6 {
+		return map[string]any{"thinking": map[string]any{"type": "enabled", "budget_tokens": budget}}
+	}
+	effort := "high"
+	switch {
+	case budget < ThinkingBudget("medium"):
+		effort = "low"
+	case budget < ThinkingBudget("high"):
+		effort = "medium"
+	}
+	return map[string]any{
+		"thinking":      map[string]any{"type": "adaptive", "display": "summarized"},
+		"output_config": map[string]any{"effort": effort},
+	}
+}
+
 // retryable is an HTTP status worth trying again.
 func retryable(code int) bool {
 	return code == 429 || code == 529 || code >= 500
@@ -150,7 +185,9 @@ func (a *Anthropic) Stream(ctx context.Context, req Request, on func(Delta)) (Re
 		body["tools"] = req.Tools
 	}
 	if req.Thinking >= 1024 && req.MaxTokens > req.Thinking {
-		body["thinking"] = map[string]any{"type": "enabled", "budget_tokens": req.Thinking}
+		for k, v := range thinkingFields(req.Model, req.Thinking) {
+			body[k] = v
+		}
 	}
 	b, err := json.Marshal(body)
 	if err != nil {
