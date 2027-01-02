@@ -23,6 +23,8 @@ import (
 //	compact   Took, Err: the conversation was compacted (Took 0: it begins)
 //	tool      Tool, Took, Err (its error, if any): a tool ran (Took 0: it begins)
 //	check     Tool, Took, Err: the check program ran before a tool
+//	mcp       Tool (the server's name), Took, Err: an MCP server's tools were listed
+//	          (none when the listing kept from before was used)
 type Trace struct {
 	Ev     string
 	Model  string

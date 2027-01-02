@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -41,6 +43,7 @@ const (
 	mcpMax     = 8 << 10          // bytes of a tool result at most
 	mcpTimeout = 10 * time.Second // a whole listing, or a whole call
 	mcpVersion = "2025-06-18"
+	mcpKeep    = time.Hour // how long a listing is used again
 )
 
 // mcpName is a tool name the model accepts.
@@ -53,7 +56,8 @@ var mcpHTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) e
 // and marks read-only (a name in taken is skipped). A server that fails
 // offers none, and say gets one line why: the turn goes on. A header
 // value is read from env (the session's, last entry wins), else from
-// this process's environment.
+// this process's environment. A listing of the last hour (mcpKeep) is
+// used again, with no request until a tool of it is called.
 func mcpTools(ctx context.Context, servers []MCPServer, env []string, taken []string, say func(string)) []Tool {
 	var out []Tool
 	for _, s := range servers {
@@ -61,10 +65,32 @@ func mcpTools(ctx context.Context, servers []MCPServer, env []string, taken []st
 		for h, name := range s.Headers {
 			c.hdr[h] = mcpEnv(env, name)
 		}
-		t, err := c.list(ctx, taken)
-		if err != nil {
-			say(c.line(err))
-			continue
+		key, gen := c.key(), 0
+		found, ok := mcpListings.get(key, time.Now())
+		if !ok {
+			began := time.Now()
+			var err error
+			found, err = c.list(ctx)
+			t := Trace{Ev: "mcp", Tool: s.Name, Took: max(time.Since(began), time.Millisecond)}
+			if err != nil {
+				t.Err = c.line(err)
+			}
+			trace(ctx, t)
+			if err != nil {
+				say(t.Err)
+				continue
+			}
+			if len(found) > 0 { // none: the server may still be starting, ask again next turn
+				mcpListings.put(key, found, time.Now())
+			}
+			gen = 1 // the listing opened the connection
+		}
+		link := newMCPLink(*c, gen)
+		var t []Tool
+		for _, f := range found {
+			if name := s.Name + "_" + f.name; !slices.Contains(taken, name) {
+				t = append(t, link.tool(name, f))
+			}
 		}
 		for _, x := range t {
 			taken = append(taken, x.Def.Name)
@@ -72,6 +98,94 @@ func mcpTools(ctx context.Context, servers []MCPServer, env []string, taken []st
 		out = append(out, t...)
 	}
 	return out
+}
+
+// mcpFound is a tool a server listed that may be offered: allowed, marked
+// read-only, with a name the model accepts.
+type mcpFound struct {
+	name, desc string // as the server has them
+	in         json.RawMessage
+}
+
+// mcpStore keeps the listings of this process, for all its sessions, each
+// for mcpKeep.
+type mcpStore struct {
+	mu sync.Mutex
+	m  map[[sha256.Size]byte]mcpListing
+}
+
+type mcpListing struct {
+	at    time.Time
+	found []mcpFound // never changed
+}
+
+var mcpListings mcpStore
+
+func (k *mcpStore) get(key [sha256.Size]byte, now time.Time) ([]mcpFound, bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	l, ok := k.m[key]
+	return l.found, ok && now.Sub(l.at) < mcpKeep
+}
+
+// put keeps found, and drops the listings that are too old.
+func (k *mcpStore) put(key [sha256.Size]byte, found []mcpFound, now time.Time) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.m == nil {
+		k.m = map[[sha256.Size]byte]mcpListing{}
+	}
+	for o, l := range k.m {
+		if now.Sub(l.at) >= mcpKeep {
+			delete(k.m, o)
+		}
+	}
+	k.m[key] = mcpListing{now, found}
+}
+
+// key is what a listing of c is kept under: a hash of the server's name,
+// URL and Allow and of its headers, each value hashed on its own first.
+func (c *mcpConn) key() [sha256.Size]byte {
+	hdr := map[string][sha256.Size]byte{}
+	for h, v := range c.hdr {
+		hdr[h] = sha256.Sum256([]byte(v))
+	}
+	b, _ := json.Marshal([]any{c.srv.Name, c.srv.URL, c.srv.Allow, hdr}) // a map's keys are sorted
+	return sha256.Sum256(b)
+}
+
+// mcpLink is the connection to a server that the tools of one turn share.
+// It opens at the first call, when the listing did not open it.
+type mcpLink struct {
+	mcpConn               // the server and its headers, never changed
+	hold    chan struct{} // one place: who has it reads or opens conn
+	conn    mcpConn
+	gen     int // how many times conn was opened; 0: not yet
+}
+
+func newMCPLink(c mcpConn, gen int) *mcpLink {
+	return &mcpLink{mcpConn: mcpConn{srv: c.srv, hdr: c.hdr}, hold: make(chan struct{}, 1), conn: c, gen: gen}
+}
+
+// open is the connection opened after the seen-th time: the one there is,
+// or a new one. Calls at the same time open it once.
+func (l *mcpLink) open(ctx context.Context, seen int) (mcpConn, int, error) {
+	select {
+	case l.hold <- struct{}{}:
+		defer func() { <-l.hold }()
+	case <-ctx.Done():
+		return mcpConn{}, 0, unreachable(ctx)
+	}
+	if l.gen > seen {
+		return l.conn, l.gen, nil
+	}
+	c := l.mcpConn
+	if err := c.hello(ctx); err != nil {
+		return c, l.gen, err
+	}
+	l.conn = c
+	l.gen++
+	return c, l.gen, nil
 }
 
 // mcpEnv is the value of name in env (the last entry wins), else in this
@@ -117,21 +231,26 @@ type mcpConn struct {
 	ids     *atomic.Int64     // the last JSON-RPC id, shared by the session's calls
 }
 
-// list starts a session and lists the tools to offer.
-func (c *mcpConn) list(ctx context.Context, taken []string) ([]Tool, error) {
-	ctx, cancel := context.WithTimeout(ctx, mcpTimeout)
-	defer cancel()
+// hello starts a session with the server.
+func (c *mcpConn) hello(ctx context.Context) error {
 	var init struct{ ProtocolVersion string }
 	hello := map[string]any{"protocolVersion": mcpVersion, "capabilities": map[string]any{},
 		"clientInfo": map[string]string{"name": "oar", "version": "1"}}
 	if err := c.rpc(ctx, "initialize", hello, &init); err != nil {
-		return nil, err
+		return err
 	}
 	c.version = init.ProtocolVersion
-	if err := c.rpc(ctx, "notifications/initialized", nil, nil); err != nil {
+	return c.rpc(ctx, "notifications/initialized", nil, nil)
+}
+
+// list starts a session and lists the tools that may be offered.
+func (c *mcpConn) list(ctx context.Context) ([]mcpFound, error) {
+	ctx, cancel := context.WithTimeout(ctx, mcpTimeout)
+	defer cancel()
+	if err := c.hello(ctx); err != nil {
 		return nil, err
 	}
-	var out []Tool
+	var out []mcpFound
 	cursor := ""
 	for range 20 { // pages
 		var res struct {
@@ -149,12 +268,11 @@ func (c *mcpConn) list(ctx context.Context, taken []string) ([]Tool, error) {
 			return nil, err
 		}
 		for _, t := range res.Tools {
-			name := c.srv.Name + "_" + t.Name
 			if !t.Annotations.ReadOnlyHint || !slices.Contains(c.srv.Allow, t.Name) ||
-				!mcpName.MatchString(name) || slices.Contains(taken, name) {
+				!mcpName.MatchString(c.srv.Name+"_"+t.Name) {
 				continue
 			}
-			out = append(out, c.tool(name, t.Name, t.Description, t.InputSchema))
+			out = append(out, mcpFound{t.Name, t.Description, t.InputSchema})
 		}
 		if cursor = res.NextCursor; cursor == "" {
 			break
@@ -163,21 +281,43 @@ func (c *mcpConn) list(ctx context.Context, taken []string) ([]Tool, error) {
 	return out, nil
 }
 
-// tool is the server's tool as an oar tool: each call is a tools/call,
-// and every failure a one-line result.
-func (c *mcpConn) tool(name, tool, desc string, in json.RawMessage) Tool {
+// tool is the server's tool f as an oar tool called name: each call is a
+// tools/call, and every failure a one-line result.
+func (l *mcpLink) tool(name string, f mcpFound) Tool {
+	in := f.in
 	if len(in) == 0 {
 		in = schema(`{"type":"object"}`)
 	}
-	cc := *c // a call never changes the turn's connection
-	return Tool{Def: ToolDef{Name: name, Description: desc, InputSchema: in}, Run: func(ctx context.Context, input json.RawMessage) (string, error) {
-		return cc.call(ctx, tool, input), nil
+	return Tool{Def: ToolDef{Name: name, Description: f.desc, InputSchema: in}, Run: func(ctx context.Context, input json.RawMessage) (string, error) {
+		return l.call(ctx, f.name, input), nil
 	}}
 }
 
-func (c mcpConn) call(ctx context.Context, tool string, input json.RawMessage) string {
+// call runs the tool over the turn's connection. Only when the server no
+// longer knows the session (HTTP 404 to a request that names one: it ran
+// nothing) does it connect anew and ask once more.
+func (l *mcpLink) call(ctx context.Context, tool string, input json.RawMessage) string {
 	ctx, cancel := context.WithTimeout(ctx, mcpTimeout)
 	defer cancel()
+	c, gen, err := l.open(ctx, 0)
+	if err != nil {
+		return l.line(err)
+	}
+	out, err := c.call(ctx, tool, input)
+	var status mcpStatus
+	if c.session != "" && errors.As(err, &status) && status == http.StatusNotFound {
+		if c, _, err = l.open(ctx, gen); err == nil {
+			out, err = c.call(ctx, tool, input)
+		}
+	}
+	if err != nil {
+		return l.line(err)
+	}
+	return out
+}
+
+// call is one tools/call; it never changes the turn's connection.
+func (c mcpConn) call(ctx context.Context, tool string, input json.RawMessage) (string, error) {
 	if len(input) == 0 {
 		input = json.RawMessage("{}")
 	}
@@ -186,7 +326,7 @@ func (c mcpConn) call(ctx context.Context, tool string, input json.RawMessage) s
 		IsError bool
 	}
 	if err := c.rpc(ctx, "tools/call", map[string]any{"name": tool, "arguments": input}, &res); err != nil {
-		return c.line(err)
+		return "", err
 	}
 	var parts []string
 	for _, p := range res.Content {
@@ -201,7 +341,7 @@ func (c mcpConn) call(ctx context.Context, tool string, input json.RawMessage) s
 	if len(out) > mcpMax {
 		out = out[:runeStart(out, mcpMax)] + "\n[cut at 8 KB: ask for less]"
 	}
-	return out
+	return out, nil
 }
 
 // line is err as one line, without a header value.
@@ -262,7 +402,7 @@ func (c *mcpConn) rpc(ctx context.Context, method string, params, out any) error
 		c.session = s
 	}
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("unreachable (HTTP %d)", resp.StatusCode)
+		return mcpStatus(resp.StatusCode)
 	}
 	if out == nil {
 		return nil
@@ -282,6 +422,11 @@ func (c *mcpConn) rpc(ctx context.Context, method string, params, out any) error
 	}
 	return nil
 }
+
+// mcpStatus is the HTTP status of a server that refused a request.
+type mcpStatus int
+
+func (s mcpStatus) Error() string { return fmt.Sprintf("unreachable (HTTP %d)", int(s)) }
 
 func unreachable(ctx context.Context) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {

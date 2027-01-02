@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const mcpSecret = "s3cret-mcp-value"
@@ -224,7 +225,7 @@ func TestMCPCallFails(t *testing.T) {
 		t.Errorf("the failed call gave %q (error %v)", r.Content, r.IsError)
 	}
 	// and a server gone between listing and calling
-	c := &mcpConn{srv: mcpServer("gone", srv.URL), hdr: map[string]string{"Authorization": "Bearer " + mcpSecret}}
+	c := newMCPLink(mcpConn{srv: mcpServer("gone", srv.URL), hdr: map[string]string{"Authorization": "Bearer " + mcpSecret}}, 1)
 	srv.Close()
 	if got := c.call(context.Background(), "search", nil); got != "mcp gone: unreachable" {
 		t.Errorf("a gone server gave %q", got)
@@ -247,7 +248,7 @@ func TestMCPNoRedirect(t *testing.T) {
 		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
 	}))
 	defer redir.Close()
-	c := &mcpConn{srv: MCPServer{Name: "redir", URL: redir.URL}, hdr: map[string]string{"X-Guide-Tools-Key": mcpSecret}}
+	c := newMCPLink(mcpConn{srv: MCPServer{Name: "redir", URL: redir.URL}, hdr: map[string]string{"X-Guide-Tools-Key": mcpSecret}}, 1)
 	if r := c.call(context.Background(), "search", nil); r != "mcp redir: unreachable (HTTP 307)" {
 		t.Errorf("a redirect gave %q", r)
 	}
@@ -313,8 +314,40 @@ func TestMCPCallTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 1)
 	defer cancel()
 	<-ctx.Done()
-	c := &mcpConn{srv: MCPServer{Name: "slow", URL: srv.URL}}
+	c := newMCPLink(mcpConn{srv: MCPServer{Name: "slow", URL: srv.URL}}, 1)
 	if got := c.call(ctx, "x", nil); got != "mcp slow: unreachable (timeout)" {
 		t.Errorf("a slow server gave %q", got)
+	}
+}
+
+// A listing is used again for an hour, then asked for anew; one too old
+// does not stay in the process.
+func TestMCPListingAge(t *testing.T) {
+	c := newCountMCP(t)
+	older := func(d time.Duration) {
+		mcpListings.mu.Lock()
+		defer mcpListings.mu.Unlock()
+		for k, l := range mcpListings.m {
+			l.at = l.at.Add(-d)
+			mcpListings.m[k] = l
+		}
+	}
+	keptTools(t, c)
+	older(59 * time.Minute)
+	keptTools(t, c)
+	if got := c.counts(); got[2] != 1 {
+		t.Errorf("%d listings within the hour, want 1", got[2])
+	}
+	older(time.Minute)
+	keptTools(t, c)
+	if got := c.counts(); got[2] != 2 {
+		t.Errorf("%d listings after the hour, want 2", got[2])
+	}
+	older(time.Hour)
+	keptTools(t, newCountMCP(t))
+	mcpListings.mu.Lock()
+	defer mcpListings.mu.Unlock()
+	if n := len(mcpListings.m); n != 1 {
+		t.Errorf("%d listings kept, want only the new one", n)
 	}
 }

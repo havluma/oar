@@ -120,7 +120,7 @@ and `go doc -all ./cli`. Then the command's flags and the environment variables 
 
 ## MCP
 
-- `MCPServer` — `type MCPServer struct{ Name, URL string; Headers map[string]string; Allow []string }` — a Streamable HTTP MCP server; only allowed `readOnlyHint` tools are offered as `<Name>_<tool>`. Header values come from env variables named in Headers.
+- `MCPServer` — `type MCPServer struct{ Name, URL string; Headers map[string]string; Allow []string }` — a Streamable HTTP MCP server; only allowed `readOnlyHint` tools are offered as `<Name>_<tool>`. Header values come from env variables named in Headers. A listing is kept in the process for an hour (per server, `Allow` and header values) and used by every session; its connection then opens at the turn's first call.
 
 ## Auth and login
 
@@ -181,7 +181,7 @@ and `go doc -all ./cli`. Then the command's flags and the environment variables 
 
 ## Trace
 
-- `Trace` — `type Trace struct{...}` — one step of a turn (request, headers, first, progress, retry, done, error, refresh, compact, tool, check); never content or secrets.
+- `Trace` — `type Trace struct{...}` — one step of a turn (request, headers, first, progress, retry, done, error, refresh, compact, tool, check, mcp); never content or secrets.
 - `WithTrace` — `func WithTrace(ctx context.Context, fn func(Trace)) context.Context` — ctx with fn following steps.
 - `TraceOf` — `func TraceOf(ctx context.Context) func(Trace)` — ctx's follower, nil when none.
 
